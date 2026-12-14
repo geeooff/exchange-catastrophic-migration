@@ -57,6 +57,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
   has no display name, and Exchange rebuilds a display name from the name's
   parts. Such copies were listed as missing.
 
+### Changed
+
+- `windows` 0.101 (from 0.62), for WinHTTP and Credential Manager; every other
+  dependency at its latest compatible release.
+
 ## [0.2.0] - 2026-10-20
 
 Microsoft Graph as a target. An Outlook.com mailbox was repaired from a PST, and

@@ -111,7 +111,7 @@ Where to look first:
 
 - `quick-xml` 0.42: text comes from `xml10_content()`, and entities arrive as
   separate `GeneralRef` events.
-- `windows` 0.62: `WINHTTP_AUTH_SCHEME_*` are newtypes: use `.0`.
+- `windows` (0.62 to 0.101): `WINHTTP_AUTH_SCHEME_*` are newtypes: use `.0`.
 - OVH EWS: Exchange 2019 (15.2), NTLM/Negotiate only. Send
   `RequestServerVersion` `Exchange2013_SP1`.
 - Graph with personal accounts: `/me` needs the `User.Read` scope, or Graph answers a
