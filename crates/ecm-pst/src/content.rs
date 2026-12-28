@@ -334,7 +334,8 @@ const REBUILT_FIELDS: &[&str] = &[
 ];
 
 /// Rebuilds the message as MIME: the original Internet headers when there are
-/// some (else headers made from the properties), a `multipart/alternative` body
+/// some (else headers made from the properties), with the subject and the
+/// sender's name of the properties where the headers lost their accents, a `multipart/alternative` body
 /// with the text and HTML versions, the files, and the attached messages, each
 /// rebuilt the same way as a `message/rfc822` part.
 pub fn to_mime(content: &MessageContent) -> Vec<u8> {
@@ -379,6 +380,11 @@ fn mime(content: &MessageContent, sender: Option<&str>, depth: usize) -> String 
                         (true, None) => {}
                         (false, _) => has_from = true,
                     }
+                }
+                if let Some(field) = with_accents(&name, &field, content) {
+                    out.push_str(&field);
+                    out.push_str("\r\n");
+                    continue;
                 }
                 out.push_str(&field);
                 out.push_str("\r\n");
@@ -556,6 +562,62 @@ fn charset(code_page: Option<i32>) -> &'static str {
         Some(50220) => "iso-2022-jp",
         _ => "utf-8",
     }
+}
+
+/// The `Subject` or `From` field written again from the message's properties
+/// when it lost its accents. Some senders write these fields without encoding
+/// them: a server on the way then puts `?` in place of the letters, or the store
+/// reads their bytes in the wrong code page, but it kept the right text in the
+/// properties. `None` when the field is to be kept as it is.
+fn with_accents(name: &str, field: &str, content: &MessageContent) -> Option<String> {
+    let (_, value) = field.split_once(':')?;
+    match name {
+        "subject" => {
+            let subject = content.subject.as_deref()?;
+            lost_accents(value, subject).then(|| format!("Subject: {}", encoded_word(subject)))
+        }
+        "from" => {
+            let sender = content.sender_name.as_deref()?;
+            let (written, address) = value.rsplit_once('<')?;
+            lost_accents(written.trim().trim_matches('"'), sender)
+                .then(|| format!("From: {} <{address}", display_name(sender)))
+        }
+        _ => None,
+    }
+}
+
+/// Whether `written` is `stored` with its accents lost: the same ASCII text,
+/// with one to a few `?` or misread characters in place of each other letter.
+/// Spaces do not count, since a long field is folded.
+fn lost_accents(written: &str, stored: &str) -> bool {
+    /// The text with each run of characters that may stand for a lost letter as
+    /// one `None`, and the length of these runs.
+    fn shape(text: &str) -> (Vec<Option<char>>, Vec<usize>) {
+        let mut shape = Vec::new();
+        let mut runs = Vec::new();
+        for c in text.chars().filter(|c| !c.is_ascii_whitespace()) {
+            if c.is_ascii() && c != '?' {
+                shape.push(Some(c));
+            } else if let (Some(None), Some(run)) = (shape.last(), runs.last_mut()) {
+                *run += 1;
+            } else {
+                shape.push(None);
+                runs.push(1);
+            }
+        }
+        (shape, runs)
+    }
+    let question_marks = |text: &str| text.matches('?').count();
+    if stored.is_ascii()
+        || stored.contains(char::REPLACEMENT_CHARACTER)
+        || question_marks(stored) > question_marks(written)
+    {
+        return false;
+    }
+    let (written, lost) = shape(written);
+    let (stored, letters) = shape(stored);
+    // A letter was one byte or more: never fewer marks than letters.
+    written == stored && lost.iter().zip(&letters).all(|(lost, n)| lost >= n)
 }
 
 /// Header fields, each with its continuation lines.
@@ -923,6 +985,77 @@ mod tests {
         };
         let mime = String::from_utf8(to_mime_with(&bare, Some("Me <me@example.test>"))).unwrap();
         assert!(mime.starts_with("From: Me <me@example.test>\r\nSubject: Zeus\r\n"));
+    }
+
+    #[test]
+    fn gives_headers_that_lost_their_accents_the_stored_ones() {
+        let rebuilt = |headers: &str, subject: &str, sender: &str| {
+            let content = MessageContent {
+                headers: Some(format!("{headers}\r\n\r\n")),
+                subject: Some(subject.into()),
+                sender_name: Some(sender.into()),
+                text: Some("x".into()),
+                ..Default::default()
+            };
+            let mime = String::from_utf8(to_mime(&content)).unwrap();
+            mime.split("\r\nMIME-Version").next().unwrap().to_owned()
+        };
+        let encoded = |text: &str| encoded_word(text);
+
+        // One mark for each letter, or one for each of its bytes.
+        for lost in [
+            "Caf? cr?me ?",
+            "Caf?? cr??me ?",
+            "Caf\u{c3}\u{a9} cr\u{c3}\u{a8}me ?",
+        ] {
+            assert_eq!(
+                rebuilt(
+                    &format!("Subject: {lost}\r\nTo: <a@example.test>"),
+                    "Café crème ?",
+                    ""
+                ),
+                format!(
+                    "Subject: {}\r\nTo: <a@example.test>",
+                    encoded("Café crème ?")
+                )
+            );
+        }
+        // A folded field.
+        assert_eq!(
+            rebuilt(
+                "Subject: Votre commande\r\n est pr?te",
+                "Votre commande est prête",
+                ""
+            ),
+            format!("Subject: {}", encoded("Votre commande est prête"))
+        );
+        // The sender's name, with or without quotes. The address is kept.
+        for from in [
+            "\"Zo? Martin\" <zoe@example.test>",
+            "Zo\u{eb} Martin <zoe@example.test>",
+        ] {
+            assert_eq!(
+                rebuilt(&format!("From: {from}"), "", "Zoë Martin"),
+                format!("From: {} <zoe@example.test>", encoded("Zoë Martin"))
+            );
+        }
+        // Kept: a true question mark, an encoded field, another text, a stored
+        // subject that lost more than the header.
+        for (headers, subject, sender) in [
+            ("Subject: Ready?", "Ready?", ""),
+            ("Subject: =?utf-8?B?Q2Fmw6k=?=", "Café", ""),
+            ("Subject: Not delivered?", "Non remis : café", ""),
+            ("Subject: Caf\u{e9}", "Caf?", ""),
+            ("Subject: Caf? noir", "Café crème", ""),
+            (
+                "From: \"Zo? Martin\" <zoe@example.test>",
+                "",
+                "Chloé Martin",
+            ),
+            ("From: zo?@example.test", "", "Zoë"),
+        ] {
+            assert_eq!(rebuilt(headers, subject, sender), headers);
+        }
     }
 
     #[test]
