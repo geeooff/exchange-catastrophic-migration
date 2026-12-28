@@ -12,6 +12,7 @@
 
 pub mod calendar;
 pub mod content;
+mod embedded;
 pub mod pim;
 mod raw;
 mod rtf;

@@ -23,6 +23,7 @@ use outlook_pst::{
 
 use crate::{
     PstSource, Result,
+    embedded::{RawAttachment, RawContent, RawMessage},
     raw::{self, Raw},
     row_properties,
 };
@@ -111,7 +112,7 @@ pub enum Value {
 }
 
 impl Value {
-    fn from_pst(value: &PropertyValue) -> Self {
+    pub(crate) fn from_pst(value: &PropertyValue) -> Self {
         let text = |s: String| s.trim_end_matches('\0').to_owned();
         match value {
             PropertyValue::Boolean(b) => Value::Bool(*b),
@@ -592,8 +593,16 @@ impl PstSource {
         if let Some(table) = message.attachment_table() {
             for row in table.rows_matrix() {
                 let sub_node = NodeId::from(u32::from(row.id()));
-                let Ok(attachment) = UnicodeAttachment::read(message.clone(), sub_node, None)
-                else {
+                // `outlook-pst` cannot open an attached message, such as a
+                // series' exception: it is read from the file's bytes.
+                let read = UnicodeAttachment::read(message.clone(), sub_node, None);
+                if !matches!(&read, Ok(attachment) if attachment.data().is_some())
+                    && let Some(attachment) = self.raw_attachment(u32::from(node), sub_node)
+                {
+                    item.attachments.push(attachment_from(attachment, names));
+                    continue;
+                }
+                let Ok(attachment) = read else {
                     let properties = row_properties(table.as_ref(), row)?;
                     item.attachments.push(Attachment {
                         properties: Properties::from_pst(properties.iter(), names),
@@ -627,7 +636,8 @@ fn bare_item(own: BTreeMap<u16, Raw>, names: &Rc<HashMap<Name, u16>>) -> io::Res
         .into_iter()
         .map(|(id, property)| match property {
             Raw::Value(value) => Ok((id, value)),
-            Raw::SubNode(_) => Err(io::Error::new(
+            Raw::Object(_) => Ok((id, Value::Other)),
+            Raw::SubNode { .. } => Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("property {id:04x} is in a sub-node the message does not have"),
             )),
@@ -637,6 +647,34 @@ fn bare_item(own: BTreeMap<u16, Raw>, names: &Rc<HashMap<Name, u16>>) -> io::Res
         properties: Properties::new(values, names.clone()),
         ..Item::default()
     })
+}
+
+/// An attachment read from the file's bytes, with the message it may hold.
+fn attachment_from(attachment: RawAttachment, names: &Rc<HashMap<Name, u16>>) -> Attachment {
+    Attachment {
+        properties: Properties::new(attachment.properties, names.clone()),
+        content: match attachment.content {
+            RawContent::File(data) => AttachmentContent::File(data),
+            RawContent::Message(message) => {
+                AttachmentContent::Message(Box::new(item_of(*message, names)))
+            }
+        },
+    }
+}
+
+/// A message read from the file's bytes, as an item.
+fn item_of(message: RawMessage, names: &Rc<HashMap<Name, u16>>) -> Item {
+    let properties = |values| Properties::new(values, names.clone());
+    Item {
+        properties: properties(message.properties),
+        recipients: message.recipients.into_iter().map(properties).collect(),
+        attachments: message
+            .attachments
+            .into_iter()
+            .map(|attachment| attachment_from(attachment, names))
+            .collect(),
+        ..Item::default()
+    }
 }
 
 /// The properties and recipients of a message; its attachments are read by the
@@ -734,7 +772,8 @@ mod tests {
                                 differences.push(format!("{key:08x}: property {id:04x}"));
                             }
                         }
-                        Some(Raw::SubNode(_)) => in_sub_nodes += 1,
+                        Some(Raw::SubNode { .. }) => in_sub_nodes += 1,
+                        Some(Raw::Object(_)) => {}
                         None => differences.push(format!("{key:08x}: no property {id:04x}")),
                     }
                 }
@@ -744,7 +783,8 @@ mod tests {
                         continue;
                     }
                     let kind = match value {
-                        Raw::SubNode(_) => "in a sub-node",
+                        Raw::SubNode { .. } => "in a sub-node",
+                        Raw::Object(_) => "object",
                         Raw::Value(Value::Other) => "other",
                         Raw::Value(Value::Text(_)) => "text",
                         Raw::Value(Value::Binary(_)) => "binary",
@@ -880,7 +920,11 @@ mod tests {
 
         // A value that would be in a sub-node the message does not have.
         let mut broken = own;
-        broken.insert(PR_BODY, Raw::SubNode(0x8025));
+        let in_sub_node = Raw::SubNode {
+            node: 0x8025,
+            prop_type: 0x001F,
+        };
+        broken.insert(PR_BODY, in_sub_node);
         assert!(bare_item(broken, &names).is_err());
     }
 }

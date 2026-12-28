@@ -446,8 +446,9 @@ they are. Same method: a fidelity test first, then plans, then a check.
   message as MIME. A compressed RTF body (`compressed-rtf`, Microsoft's) is
   de-encapsulated into the HTML or text it carries ([MS-OXRTFEX]), else read as
   text; only an RTF body nothing comes out of keeps a message from being rebuilt.
-  Attachments `outlook-pst` cannot open ("Missing PidTagAttachMethod", an embedded
-  message without data) are left out and listed. PST subjects can start with the MAPI prefix-length marker (SOH
+  Attachments `outlook-pst` cannot open ("Missing PidTagAttachMethod": attached
+  messages) are read from the file's bytes; those without data are left out and
+  listed. PST subjects can start with the MAPI prefix-length marker (SOH
   and a length), which must be stripped before matching.
 - Migration copies that look healthy can still be damaged: emptied bodies (found with
   the EWS `item:Preview` and Graph `bodyPreview`), the LF bytes of attachments turned
