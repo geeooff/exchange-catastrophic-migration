@@ -69,9 +69,19 @@ pub struct Attachment {
 }
 
 impl<T: Transport> EwsClient<T> {
-    /// The file attachments of an item, with their content (`GetItem`, then
-    /// `GetAttachment`). Only reads.
-    pub fn attachments(&self, item_id: &str) -> Result<Vec<Attachment>> {
+    /// The names of the messages and other items attached to an item, files
+    /// left out. Only reads.
+    pub fn attached_items(&self, item_id: &str) -> Result<Vec<String>> {
+        Ok(self
+            .attachment_elements(item_id)?
+            .iter()
+            .filter(|a| a.name == "ItemAttachment")
+            .map(|a| a.child_text("Name").unwrap_or_default().trim().to_owned())
+            .collect())
+    }
+
+    /// An item's attachments as `GetItem` lists them, without their content.
+    fn attachment_elements(&self, item_id: &str) -> Result<Vec<Element>> {
         let body = format!(
             r#"<m:GetItem><m:ItemShape><t:BaseShape>IdOnly</t:BaseShape><t:AdditionalProperties><t:FieldURI FieldURI="item:Attachments"/></t:AdditionalProperties></m:ItemShape><m:ItemIds><t:ItemId Id="{}"/></m:ItemIds></m:GetItem>"#,
             escape(item_id)
@@ -82,21 +92,24 @@ impl<T: Transport> EwsClient<T> {
             .next()
             .ok_or_else(|| Error::MalformedResponse("GetItem returned no message".into()))?
             .into_result()?;
-        let ids: Vec<String> = message
+        Ok(message
             .element
             .path(&["Items"])
             .and_then(|items| items.children.first())
             .and_then(|item| item.child("Attachments"))
-            .map(|attachments| {
-                attachments
-                    .children
-                    .iter()
-                    .filter(|a| a.name == "FileAttachment")
-                    .filter_map(|a| a.child("AttachmentId")?.attribute("Id"))
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default();
+            .map(|attachments| attachments.children.clone())
+            .unwrap_or_default())
+    }
+
+    /// The file attachments of an item, with their content (`GetItem`, then
+    /// `GetAttachment`). Only reads.
+    pub fn attachments(&self, item_id: &str) -> Result<Vec<Attachment>> {
+        let elements = self.attachment_elements(item_id)?;
+        let ids: Vec<&str> = elements
+            .iter()
+            .filter(|a| a.name == "FileAttachment")
+            .filter_map(|a| a.child("AttachmentId")?.attribute("Id"))
+            .collect();
         if ids.is_empty() {
             return Ok(Vec::new());
         }
@@ -277,6 +290,21 @@ mod tests {
             fake.requests.borrow()[1]
                 .contains(r#"<m:AttachmentIds><t:AttachmentId Id="AT1"/></m:AttachmentIds>"#)
         );
+    }
+
+    #[test]
+    fn names_attached_items_without_the_files() {
+        let fake = FakeTransport::new([(
+            200,
+            soap(
+                r#"<m:GetItemResponse><m:ResponseMessages><m:GetItemResponseMessage ResponseClass="Success"><m:ResponseCode>NoError</m:ResponseCode><m:Items><t:Message><t:ItemId Id="A"/><t:Attachments><t:FileAttachment><t:AttachmentId Id="AT1"/><t:Name>a.jpg</t:Name></t:FileAttachment><t:ItemAttachment><t:AttachmentId Id="AT2"/><t:Name>Devis</t:Name></t:ItemAttachment></t:Attachments></t:Message></m:Items></m:GetItemResponseMessage></m:ResponseMessages></m:GetItemResponse>"#,
+            ),
+        )]);
+        assert_eq!(
+            EwsClient::new(&fake).attached_items("A").unwrap(),
+            ["Devis"]
+        );
+        assert_eq!(fake.requests.borrow().len(), 1);
     }
 
     #[test]

@@ -38,6 +38,15 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 
 ### Fixed
 
+- Messages attached to a PST message were left out of the rebuilt one: the PST
+  library cannot open them. They are read from the file's bytes, whole (body,
+  recipients, files, and messages attached to them in turn), and written as
+  `message/rfc822` parts. Into Outlook.com they are still left out, and listed.
+- `check-content` looked at attached files only, so it called a copy that had
+  lost an attached message healthy. It compares their number, and lists such
+  copies for `plan-pst --damaged`.
+- A sender or recipient named by their address, or "Last, First", has the name
+  between quotes in a rebuilt message.
 - A completed task copied into an Exchange mailbox, from Outlook.com or from a
   PST, got the day of the copy as its completion date. It keeps its own.
 - PST calendar items, contacts and tasks without recipients or attachments were

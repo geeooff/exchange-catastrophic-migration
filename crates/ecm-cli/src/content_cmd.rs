@@ -143,6 +143,15 @@ pub fn source_show(
                     .join(";"),
             ),
             (
+                "attached_messages",
+                content
+                    .messages
+                    .iter()
+                    .map(message_name)
+                    .collect::<Vec<_>>()
+                    .join(";"),
+            ),
+            (
                 "skipped_attachments",
                 content.skipped_attachments.to_string(),
             ),
@@ -163,6 +172,24 @@ pub fn source_show(
         }
     }
     Ok(())
+}
+
+/// What an attached message is called: its subject.
+fn message_name(message: &ecm_pst::content::MessageContent) -> &str {
+    message.subject.as_deref().unwrap_or("(no subject)")
+}
+
+/// The attached messages a copy lacks. A target names them its own way: their
+/// number decides, and all are named when one is missing.
+fn message_issue(source: &[&str], copy: usize) -> Option<String> {
+    (copy < source.len()).then(|| {
+        format!(
+            "missing {} attached messages of {}: {}",
+            source.len() - copy,
+            source.len(),
+            source.join(", ")
+        )
+    })
 }
 
 /// `data` with every LF byte turned into CRLF, the damage some migrations do to
@@ -399,6 +426,8 @@ pub type Files = Vec<(String, Vec<u8>)>;
 pub trait Copies {
     /// The copy's files, as name and content.
     fn files(&self, id: &str) -> Result<Option<Files>, String>;
+    /// How many messages (or other items) are attached to the copy.
+    fn attached(&self, id: &str) -> Result<Option<usize>, String>;
     /// Whether the copy's body shows something.
     fn body_shows(&self, id: &str) -> Result<Option<bool>, String>;
 }
@@ -409,6 +438,14 @@ impl<T: ecm_ews::Transport> Copies for ecm_ews::EwsClient<T> {
             Ok(files) => Ok(Some(
                 files.into_iter().map(|f| (f.name, f.content)).collect(),
             )),
+            Err(error) if ews_gone(&error) => Ok(None),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    fn attached(&self, id: &str) -> Result<Option<usize>, String> {
+        match self.attached_items(id) {
+            Ok(items) => Ok(Some(items.len())),
             Err(error) if ews_gone(&error) => Ok(None),
             Err(error) => Err(error.to_string()),
         }
@@ -447,6 +484,14 @@ impl<T: ecm_graph::Transport> Copies for ecm_graph::GraphClient<T> {
         }
     }
 
+    fn attached(&self, id: &str) -> Result<Option<usize>, String> {
+        match self.attached_items(id) {
+            Ok(items) => Ok(Some(items.len())),
+            Err(error) if graph_gone(&error) => Ok(None),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
     fn body_shows(&self, id: &str) -> Result<Option<bool>, String> {
         // Graph gives an empty HTML body as an HTML skeleton: what it shows decides.
         match self.body(id) {
@@ -479,7 +524,7 @@ pub enum CopiesArgs<'a> {
 }
 
 /// Compares every copy found by Message-ID with its PST message: body lost,
-/// and each file attachment. Writes the copies with an issue as CSV.
+/// each file attachment, and the number of attached messages. Writes the copies with an issue as CSV.
 pub fn check_content_command(
     copies: &CopiesArgs<'_>,
     work: &Path,
@@ -597,9 +642,17 @@ fn check_content(
                     .collect();
                 issues = attachment_issues(&ours, &theirs);
             }
+            if !signed && !content.messages.is_empty() {
+                let Some(copied) = client.attached(&copy.key)? else {
+                    *counts.entry("gone since the inventory").or_default() += 1;
+                    continue;
+                };
+                let ours: Vec<&str> = content.messages.iter().map(message_name).collect();
+                issues.extend(message_issue(&ours, copied));
+            }
             *counts.entry("compared").or_default() += 1;
             if content.skipped_attachments > 0 {
-                *counts.entry("PST files left out").or_default() += 1;
+                *counts.entry("unread in the PST").or_default() += 1;
             }
             if body_lost {
                 *counts.entry("body lost").or_default() += 1;
@@ -611,7 +664,7 @@ fn check_content(
                 *counts.entry("file differs").or_default() += 1;
             }
             if issues.iter().any(|i| i.starts_with("missing")) {
-                *counts.entry("file missing").or_default() += 1;
+                *counts.entry("attachment missing").or_default() += 1;
             }
             if body_lost || issues.iter().any(|i| !i.starts_with("extra")) {
                 rows.push(vec![
@@ -671,6 +724,16 @@ mod tests {
                 "missing gone.doc",
                 "extra new.png"
             ]
+        );
+    }
+
+    #[test]
+    fn says_when_a_copy_has_fewer_attached_messages() {
+        assert_eq!(message_issue(&["Devis", "Demande"], 2), None);
+        assert_eq!(message_issue(&[], 0), None);
+        assert_eq!(
+            message_issue(&["Devis", "Demande"], 1).unwrap(),
+            "missing 1 attached messages of 2: Devis, Demande"
         );
     }
 

@@ -20,6 +20,7 @@ to what can be migrated. Milestones: [plan.md](plan.md#7-milestones).
 | Received messages | ✅ `ecm plan-pst` | ✅ `ecm plan-pst --outlook-com`[^3] | ✅ `ecm plan` | ✗ | ⏳ M7 | ⏳ M7 |
 | Sent messages | ✅[^4] | ✅[^4] | 🟡[^5] | ✗ | ⏳ M7 | ⏳ M7 |
 | Large messages | ✅[^6] | 🟡[^7] | 🟡[^8] | ✗ | ⏳ M7 | ⏳ M7 |
+| Messages attached to a message | ✅[^27] | ✗[^27] | ✅ in the MIME | ✗ | ⏳ M7 | ⏳ M7 |
 | Damaged copies, replaced and quarantined | ✅[^9] | 🟡[^10] | ✅ `ecm plan --after` | ✗ | ⏳ M7 | ⏳ M7 |
 | Folders | ✅ | ✅ | ✅ | ✗ | ⏳ M7 | ⏳ M7 |
 | Calendar | 🟡 `ecm plan-pim --pst`[^23] | 🟡 `ecm plan-graph-pim --pst`[^19][^23] | 🟡 `ecm plan-pim`[^11] | ✗ | ⏳ M7 | 🟡 `ecm plan-graph-pim`[^19] |
@@ -41,7 +42,7 @@ resumable. Nothing is ever deleted. Graph → Graph is not planned.
 |---|---|---|---|
 | Inventory | ✅ `ecm inventory --pst` | ✅ `ecm inventory --outlook-com` | ✅ `ecm inventory --ews` |
 | Audit, verify | ✅ `ecm audit`, `ecm verify` | ✅ `ecm audit --source outlook` | ⏳ M7 |
-| Bodies and files against the PST | — | ✅ `ecm check-content --outlook-com` | ✅ `ecm check-content --ews` |
+| Bodies, files and number of attached messages against the PST | — | ✅ `ecm check-content --outlook-com` | ✅ `ecm check-content --ews` |
 | Other item types against their source | — | ✅ `ecm check-graph-pim` | ✅ `ecm check-pim`[^24] |
 | Trial in `ecm-test` | — | ✅ `ecm fidelity-graph`, `ecm fidelity-graph-pim`[^18] | ✅ `ecm fidelity-test`; `ecm plan-pim --pst --test`[^24] |
 
@@ -106,3 +107,6 @@ resumable. Nothing is ever deleted. Graph → Graph is not planned.
 [^26]: Into To Do. Tested by a trial of 3 of a PST's 35 tasks (completed, in
     progress, not started; due and completion dates, a body), all equal to the
     PST; the conversion of the 35 was checked in a dry run.
+[^27]: Rebuilt from the PST with their own body, recipients, files and attached
+    messages, as `message/rfc822` parts of the message. Into Outlook.com they
+    are left out, and `plan-pst` lists the messages that lose some.

@@ -364,11 +364,11 @@ pub fn plan_pst_command(
                     dropped.insert(step);
                 }
                 Ok(mut content) => {
-                    if content.skipped_attachments > 0 {
-                        partial.push(format!(
-                            "{to}: {subject:?}: {} left out",
-                            content.skipped_attachments
-                        ));
+                    // `apply-graph` does not create attached messages.
+                    let left_out = content.skipped_attachments
+                        + if graph { content.messages.len() } else { 0 };
+                    if left_out > 0 {
+                        partial.push(format!("{to}: {subject:?}: {left_out} left out"));
                     }
                     if graph {
                         // From JSON, with the plan's read state and times; every
@@ -460,7 +460,11 @@ pub fn plan_pst_command(
         println!("  {kind:<14} {n:>7}");
     }
     report_list(
-        "Rebuilt without some attachments: embedded messages, no data, or unreadable",
+        if graph {
+            "Rebuilt without some attachments: attached messages, no data, or unreadable"
+        } else {
+            "Rebuilt without some attachments: no data, or unreadable"
+        },
         &partial,
     );
     report_list(

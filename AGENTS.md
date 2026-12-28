@@ -180,7 +180,10 @@ Where to look first:
   contacts of an Outlook.com export), and drops the properties written after one
   whose type it does not know (`PtypServerId`). `ecm-pst::raw` reads a node's own
   properties from its bytes; in a data tree every block but the last holds 8,176
-  bytes. To check it against a real PST: `ECM_TEST_PST=file cargo test -p ecm-pst
+  bytes. Neither can it open an attached message ("Missing PidTagAttachMethod",
+  or a `Null` data object): it stops at the object property and looks for its
+  node among the message's sub-nodes, where it is below the attachment's own.
+  `ecm-pst::embedded` reads those. To check `raw` against a real PST: `ECM_TEST_PST=file cargo test -p ecm-pst
   raw_reading_agrees -- --ignored --nocapture`.
 - `compressed_rtf::decompress_rtf` gives each byte as the character of the same
   number: turn it back into bytes, never `as_bytes()`. HTML bodies, in `PR_HTML`

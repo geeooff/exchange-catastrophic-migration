@@ -9,15 +9,22 @@ use std::{collections::BTreeMap, io};
 
 use base64::Engine as _;
 use outlook_pst::{
+    PstFile as _,
     ltp::prop_context::PropertyValue,
     messaging::{
         attachment::{Attachment as _, AttachmentData, UnicodeAttachment},
         message::{Message as _, UnicodeMessage},
     },
-    ndb::node_id::NodeId,
+    ndb::{node_id::NodeId, page::NodeBTreeEntry as _},
 };
 
-use crate::{Error, PstSource, Result, filetime_to_unix, row_properties};
+use crate::{
+    Error, PstSource, Result,
+    embedded::{self, RawAttachment, RawContent, RawMessage},
+    filetime_to_unix,
+    pim::Value,
+    row_properties,
+};
 
 const PR_SUBJECT: u16 = 0x0037;
 const PR_CLIENT_SUBMIT_TIME: u16 = 0x0039;
@@ -33,7 +40,6 @@ const PR_RTF_COMPRESSED: u16 = 0x1009;
 const PR_INTERNET_MESSAGE_ID: u16 = 0x1035;
 const PR_DISPLAY_NAME: u16 = 0x3001;
 const PR_EMAIL_ADDRESS: u16 = 0x3003;
-const PR_ATTACH_DATA_BIN: u16 = 0x3701;
 const PR_ATTACH_FILENAME: u16 = 0x3704;
 const PR_ATTACH_LONG_FILENAME: u16 = 0x3707;
 const PR_ATTACH_MIME_TAG: u16 = 0x370E;
@@ -111,8 +117,9 @@ pub struct MessageContent {
     pub recipients: Vec<Recipient>,
     /// File attachments.
     pub attachments: Vec<AttachedFile>,
-    /// Attachments left out: embedded messages, attachments without data, and
-    /// attachments the PST library cannot open.
+    /// Messages attached to it.
+    pub messages: Vec<MessageContent>,
+    /// Attachments left out: without data, or that cannot be read.
     pub skipped_attachments: usize,
 }
 
@@ -139,126 +146,164 @@ impl PstSource {
             .map_err(format_error)?;
         let message =
             UnicodeMessage::read(unicode.clone(), &entry_id, None).map_err(format_error)?;
-        let properties: BTreeMap<u16, PropertyValue> = message
-            .properties()
-            .iter()
-            .map(|(id, value)| (*id, value.clone()))
-            .collect();
-        let mut content = content_from(&properties);
+        let mut content = content_from(&values(message.properties().iter()));
 
         if let Some(table) = message.recipient_table() {
             for row in table.rows_matrix() {
                 let row = row_properties(table.as_ref(), row).map_err(format_error)?;
-                let kind = match integer(&row, PR_RECIPIENT_TYPE) {
-                    Some(2) => RecipientKind::Cc,
-                    Some(3) => RecipientKind::Bcc,
-                    _ => RecipientKind::To,
-                };
-                content.recipients.push(Recipient {
-                    kind,
-                    name: text(&row, PR_DISPLAY_NAME),
-                    address: text(&row, PR_SMTP_ADDRESS)
-                        .or_else(|| text(&row, PR_EMAIL_ADDRESS).filter(|a| a.contains('@'))),
-                });
+                content.recipients.push(recipient(&values(row.iter())));
             }
         }
         if let Some(table) = message.attachment_table() {
             for row in table.rows_matrix() {
                 let sub_node = NodeId::from(u32::from(row.id()));
-                // Some attachments `outlook-pst` cannot open (an embedded message
-                // without its data object, no attach method): the message is still
-                // rebuilt, without them.
-                let Ok(attachment) = UnicodeAttachment::read(message.clone(), sub_node, None)
-                else {
-                    content.skipped_attachments += 1;
-                    continue;
+                // `outlook-pst` cannot open attached messages, nor some files:
+                // those are read from the file's bytes. The message is still
+                // rebuilt without what neither can read.
+                let read = match UnicodeAttachment::read(message.clone(), sub_node, None) {
+                    Ok(attachment) => {
+                        let properties = values(attachment.properties().iter());
+                        match attachment.data() {
+                            Some(AttachmentData::Binary(data)) => Some(RawAttachment {
+                                properties,
+                                content: RawContent::File(data.buffer().to_vec()),
+                            }),
+                            _ => self.raw_attachment(node, sub_node),
+                        }
+                    }
+                    Err(_) => self.raw_attachment(node, sub_node),
                 };
-                let properties: BTreeMap<u16, PropertyValue> = attachment
-                    .properties()
-                    .iter()
-                    .map(|(id, value)| (*id, value.clone()))
-                    .collect();
-                let data = match attachment.data() {
-                    Some(AttachmentData::Binary(data)) => Some(data.buffer().to_vec()),
-                    _ => match properties.get(&PR_ATTACH_DATA_BIN) {
-                        Some(PropertyValue::Binary(data)) => Some(data.buffer().to_vec()),
-                        _ => None,
-                    },
-                };
-                let Some(data) = data else {
-                    content.skipped_attachments += 1;
-                    continue;
-                };
-                content.attachments.push(AttachedFile {
-                    name: text(&properties, PR_ATTACH_LONG_FILENAME)
-                        .or_else(|| text(&properties, PR_ATTACH_FILENAME))
-                        .or_else(|| text(&properties, PR_DISPLAY_NAME))
-                        .unwrap_or_else(|| "attachment".into()),
-                    mime_type: text(&properties, PR_ATTACH_MIME_TAG),
-                    content_id: text(&properties, PR_ATTACH_CONTENT_ID),
-                    data,
-                });
+                match read {
+                    Some(attachment) => add_attachment(&mut content, attachment),
+                    None => content.skipped_attachments += 1,
+                }
             }
         }
-        // A body kept only as RTF, or HTML a client kept only inside its RTF.
-        if let Some(PropertyValue::Binary(rtf)) = properties.get(&PR_RTF_COMPRESSED)
-            && content.html.is_none()
-            && signed_entity(&content).is_none()
-        {
-            match crate::rtf::body(rtf.buffer()) {
-                Some(crate::rtf::Body::Html(html)) => {
-                    content.html = Some(html.into_bytes());
-                    content.code_page = Some(65001);
-                    content.body_from_rtf = true;
-                }
-                Some(crate::rtf::Body::Text(text))
-                    if content.text.as_deref().is_none_or(|t| t.trim().is_empty()) =>
-                {
-                    content.text = Some(text);
-                    content.body_from_rtf = true;
-                }
-                Some(_) => {}
-                None => content.rtf_lost = !has_body(&content) && !rtf.buffer().is_empty(),
-            }
+        if let Some(PropertyValue::Binary(rtf)) = message.properties().get(PR_RTF_COMPRESSED) {
+            recover_body(&mut content, rtf.buffer());
         }
         Ok(content)
     }
-}
 
-fn text(properties: &BTreeMap<u16, PropertyValue>, id: u16) -> Option<String> {
-    match properties.get(&id) {
-        Some(PropertyValue::Unicode(value)) => Some(value.to_string()),
-        Some(PropertyValue::String8(value)) => Some(value.to_string()),
-        _ => None,
-    }
-    .map(|value| value.trim_end_matches('\0').trim().to_owned())
-    .filter(|value| !value.is_empty())
-}
-
-fn integer(properties: &BTreeMap<u16, PropertyValue>, id: u16) -> Option<i64> {
-    match properties.get(&id) {
-        Some(PropertyValue::Integer32(value)) => Some(i64::from(*value)),
-        Some(PropertyValue::Integer64(value)) => Some(*value),
-        _ => None,
+    /// The attachment `sub_node` of the message `node`, read from the file's
+    /// bytes; `None` when it cannot be read.
+    pub(crate) fn raw_attachment(&self, node: u32, sub_node: NodeId) -> Option<RawAttachment> {
+        let file = self.file.as_ref()?;
+        let below = file.read_node(NodeId::from(node)).ok()?.sub_node()?;
+        let nodes = embedded::sub_nodes(file.as_ref(), below.into()).ok()?;
+        let attachment = nodes.get(&u32::from(sub_node))?;
+        embedded::attachment(file.as_ref(), *attachment).ok()
     }
 }
 
-fn content_from(properties: &BTreeMap<u16, PropertyValue>) -> MessageContent {
-    let time = |id| match properties.get(&id) {
-        Some(PropertyValue::Time(value)) => Some(filetime_to_unix(*value)),
-        _ => None,
+/// A body kept only as RTF, or HTML a client kept only inside its RTF.
+fn recover_body(content: &mut MessageContent, rtf: &[u8]) {
+    if content.html.is_some() || signed_entity(content).is_some() {
+        return;
+    }
+    match crate::rtf::body(rtf) {
+        Some(crate::rtf::Body::Html(html)) => {
+            content.html = Some(html.into_bytes());
+            content.code_page = Some(65001);
+            content.body_from_rtf = true;
+        }
+        Some(crate::rtf::Body::Text(text))
+            if content.text.as_deref().is_none_or(|t| t.trim().is_empty()) =>
+        {
+            content.text = Some(text);
+            content.body_from_rtf = true;
+        }
+        Some(_) => {}
+        None => content.rtf_lost = !has_body(content) && !rtf.is_empty(),
+    }
+}
+
+/// The content of a message read from the file's bytes, with the messages
+/// attached to it in turn.
+fn content_of(message: RawMessage) -> MessageContent {
+    let mut content = content_from(&message.properties);
+    content.recipients = message.recipients.iter().map(recipient).collect();
+    content.skipped_attachments = message.unreadable;
+    for attachment in message.attachments {
+        add_attachment(&mut content, attachment);
+    }
+    if let Some(Value::Binary(rtf)) = message.properties.get(&PR_RTF_COMPRESSED) {
+        recover_body(&mut content, rtf);
+    }
+    content
+}
+
+fn add_attachment(content: &mut MessageContent, attachment: RawAttachment) {
+    let properties = &attachment.properties;
+    let name = [PR_ATTACH_LONG_FILENAME, PR_ATTACH_FILENAME, PR_DISPLAY_NAME]
+        .into_iter()
+        .find_map(|id| text(properties, id));
+    match attachment.content {
+        RawContent::File(data) => content.attachments.push(AttachedFile {
+            name: name.unwrap_or_else(|| "attachment".into()),
+            mime_type: text(properties, PR_ATTACH_MIME_TAG),
+            content_id: text(properties, PR_ATTACH_CONTENT_ID),
+            data,
+        }),
+        RawContent::Message(message) => content.messages.push(content_of(*message)),
+    }
+}
+
+fn recipient(properties: &BTreeMap<u16, Value>) -> Recipient {
+    let kind = match integer(properties, PR_RECIPIENT_TYPE) {
+        Some(2) => RecipientKind::Cc,
+        Some(3) => RecipientKind::Bcc,
+        _ => RecipientKind::To,
     };
-    let html = match properties.get(&PR_HTML) {
-        Some(PropertyValue::Binary(value)) => Some(value.buffer().to_vec()),
-        Some(PropertyValue::Unicode(value)) => Some(value.to_string().into_bytes()),
-        Some(PropertyValue::String8(value)) => Some(value.buffer().to_vec()),
-        _ => None,
+    Recipient {
+        kind,
+        name: text(properties, PR_DISPLAY_NAME),
+        address: text(properties, PR_SMTP_ADDRESS)
+            .or_else(|| text(properties, PR_EMAIL_ADDRESS).filter(|a| a.contains('@'))),
     }
-    .filter(|html| !html.is_empty());
+}
+
+/// Properties as `outlook-pst` gives them, as [`Value`]s. An HTML body kept as a
+/// string of bytes stays bytes, whose code page the message names.
+fn values<'a>(
+    properties: impl Iterator<Item = (&'a u16, &'a PropertyValue)>,
+) -> BTreeMap<u16, Value> {
+    properties
+        .map(|(id, value)| match value {
+            PropertyValue::String8(html) if *id == PR_HTML => {
+                (*id, Value::Binary(html.buffer().to_vec()))
+            }
+            _ => (*id, Value::from_pst(value)),
+        })
+        .collect()
+}
+
+fn text(properties: &BTreeMap<u16, Value>, id: u16) -> Option<String> {
+    properties
+        .get(&id)
+        .and_then(Value::as_text)
+        .map(str::to_owned)
+}
+
+fn integer(properties: &BTreeMap<u16, Value>, id: u16) -> Option<i64> {
+    properties.get(&id).and_then(Value::as_integer)
+}
+
+fn content_from(properties: &BTreeMap<u16, Value>) -> MessageContent {
+    let time = |id| {
+        properties
+            .get(&id)
+            .and_then(Value::as_time)
+            .map(filetime_to_unix)
+    };
+    // HTML kept as UTF-16 is written again as UTF-8.
+    let (html, utf8) = match properties.get(&PR_HTML) {
+        Some(Value::Binary(html)) => (Some(html.clone()), false),
+        Some(Value::Text(html)) => (Some(html.clone().into_bytes()), true),
+        _ => (None, false),
+    };
     MessageContent {
-        headers: properties
-            .get(&PR_TRANSPORT_MESSAGE_HEADERS)
-            .and_then(|_| text(properties, PR_TRANSPORT_MESSAGE_HEADERS)),
+        headers: text(properties, PR_TRANSPORT_MESSAGE_HEADERS),
         subject: text(properties, PR_SUBJECT).map(|s| crate::subject_text(&s).to_owned()),
         sender_name: text(properties, PR_SENDER_NAME),
         sender_address: text(properties, PR_SENDER_SMTP_ADDRESS)
@@ -268,12 +313,12 @@ fn content_from(properties: &BTreeMap<u16, PropertyValue>) -> MessageContent {
         received: time(PR_MESSAGE_DELIVERY_TIME),
         read: integer(properties, PR_MESSAGE_FLAGS).map(|flags| flags & 1 != 0),
         text: text(properties, PR_BODY),
-        // With UTF-16 HTML the bytes were re-encoded as UTF-8 above.
-        code_page: match properties.get(&PR_HTML) {
-            Some(PropertyValue::Unicode(_)) => Some(65001),
-            _ => integer(properties, PR_INTERNET_CPID).and_then(|cp| i32::try_from(cp).ok()),
+        code_page: if utf8 {
+            Some(65001)
+        } else {
+            integer(properties, PR_INTERNET_CPID).and_then(|cp| i32::try_from(cp).ok())
         },
-        html,
+        html: html.filter(|html| !html.is_empty()),
         ..Default::default()
     }
 }
@@ -290,7 +335,8 @@ const REBUILT_FIELDS: &[&str] = &[
 
 /// Rebuilds the message as MIME: the original Internet headers when there are
 /// some (else headers made from the properties), a `multipart/alternative` body
-/// with the text and HTML versions, and the attachments.
+/// with the text and HTML versions, the files, and the attached messages, each
+/// rebuilt the same way as a `message/rfc822` part.
 pub fn to_mime(content: &MessageContent) -> Vec<u8> {
     to_mime_with(content, None)
 }
@@ -299,6 +345,12 @@ pub fn to_mime(content: &MessageContent) -> Vec<u8> {
 /// `From` field when the message has none, an empty one or one without an
 /// address, as sent items synchronized by Outlook sometimes do.
 pub fn to_mime_with(content: &MessageContent, sender: Option<&str>) -> Vec<u8> {
+    mime(content, sender, 0).into_bytes()
+}
+
+/// `depth` counts the messages this one is attached to: the boundaries of a
+/// message and of those attached to it must differ.
+fn mime(content: &MessageContent, sender: Option<&str>, depth: usize) -> String {
     let mut out = String::new();
     match content.headers.as_deref() {
         Some(headers) => {
@@ -361,16 +413,16 @@ pub fn to_mime_with(content: &MessageContent, sender: Option<&str>) -> Vec<u8> {
     // entity as its only attachment, which is the body to send back.
     if let Some(signed) = signed_entity(content) {
         out.push_str(&String::from_utf8_lossy(signed));
-        return out.into_bytes();
+        return out;
     }
     out.push_str("MIME-Version: 1.0\r\n");
 
-    let alternative = alternative_body(content);
-    if content.attachments.is_empty() {
+    let alternative = alternative_body(content, depth);
+    if content.attachments.is_empty() && content.messages.is_empty() {
         out.push_str(&alternative);
-        return out.into_bytes();
+        return out;
     }
-    let boundary = "=_ecm_mixed_0";
+    let boundary = format!("=_ecm_mixed_{depth}");
     out.push_str(&format!(
         "Content-Type: multipart/mixed; boundary=\"{boundary}\"\r\n\r\n"
     ));
@@ -404,8 +456,15 @@ pub fn to_mime_with(content: &MessageContent, sender: Option<&str>) -> Vec<u8> {
         out.push_str("\r\n");
         out.push_str(&base64_lines(&file.data));
     }
+    for message in &content.messages {
+        // No transfer encoding: RFC 2046 allows none that changes the message.
+        out.push_str(&format!(
+            "\r\n--{boundary}\r\nContent-Type: message/rfc822\r\nContent-Disposition: attachment\r\n\r\n"
+        ));
+        out.push_str(&mime(message, None, depth + 1));
+    }
     out.push_str(&format!("\r\n--{boundary}--\r\n"));
-    out.into_bytes()
+    out
 }
 
 /// The `Content-ID` of a file the HTML body shows (`cid:`), else `None`: many
@@ -466,7 +525,7 @@ fn signed_entity(content: &MessageContent) -> Option<&[u8]> {
 }
 
 /// The `Content-Type` header and body of the text and HTML versions.
-fn alternative_body(content: &MessageContent) -> String {
+fn alternative_body(content: &MessageContent, depth: usize) -> String {
     let text = content.text.as_deref().unwrap_or_default();
     let text_part = format!(
         "Content-Type: text/plain; charset=\"utf-8\"\r\nContent-Transfer-Encoding: base64\r\n\r\n{}",
@@ -480,7 +539,7 @@ fn alternative_body(content: &MessageContent) -> String {
         charset(content.code_page),
         base64_lines(html)
     );
-    let boundary = "=_ecm_alt_0";
+    let boundary = format!("=_ecm_alt_{depth}");
     format!(
         "Content-Type: multipart/alternative; boundary=\"{boundary}\"\r\n\r\n--{boundary}\r\n{text_part}\r\n--{boundary}\r\n{html_part}\r\n--{boundary}--\r\n"
     )
@@ -521,9 +580,9 @@ fn header_fields(headers: &str) -> Vec<String> {
 fn synthesized_headers(content: &MessageContent) -> String {
     let mut out = String::new();
     let mailbox = |name: Option<&str>, address: Option<&str>| match (name, address) {
-        (Some(name), Some(address)) => format!("{} <{address}>", encoded_word(name)),
+        (Some(name), Some(address)) => format!("{} <{address}>", display_name(name)),
         (None, Some(address)) => format!("<{address}>"),
-        (Some(name), None) => encoded_word(name),
+        (Some(name), None) => display_name(name),
         (None, None) => String::new(),
     };
     let from = mailbox(
@@ -570,6 +629,16 @@ fn encoded_word(text: &str) -> String {
         "=?utf-8?B?{}?=",
         base64::engine::general_purpose::STANDARD.encode(text.as_bytes())
     )
+}
+
+/// A name before an address: between quotes when it holds a character that has a
+/// meaning there (a name is often an address, or "Last, First").
+fn display_name(name: &str) -> String {
+    let encoded = encoded_word(name);
+    if encoded == name && name.contains(|c| "()<>[]:;@,.\u{5c}".contains(c)) {
+        return format!("\"{}\"", name.replace('\u{5c}', "\u{5c}\u{5c}"));
+    }
+    encoded
 }
 
 fn base64_lines(data: &[u8]) -> String {
@@ -711,6 +780,100 @@ mod tests {
         assert!(mime.contains("Content-Disposition: attachment; filename=\"nouvel an.jpg\""));
         assert_eq!(decode_part(&mime, "filename=\"nouvel an.jpg\"\r\n"), photo);
         assert!(mime.ends_with("--=_ecm_mixed_0--\r\n"));
+    }
+
+    #[test]
+    fn writes_attached_messages_as_parts_with_their_own_boundaries() {
+        let inner = MessageContent {
+            subject: Some("Devis".into()),
+            sender_address: Some("shop@example.test".into()),
+            text: Some("100 euros".into()),
+            html: Some(b"<p>100 euros</p>".to_vec()),
+            messages: vec![MessageContent {
+                headers: Some("Subject: Demande\r\nFrom: me@example.test\r\n\r\n".into()),
+                text: Some("Combien ?".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let content = MessageContent {
+            subject: Some("TR: Devis".into()),
+            text: Some("Voir le message joint".into()),
+            messages: vec![inner.clone(), inner],
+            ..Default::default()
+        };
+        let mime = String::from_utf8(to_mime_with(&content, Some("Me <me@example.test>"))).unwrap();
+        // The sender given is the outer message's only.
+        assert_eq!(mime.matches("From: Me <me@example.test>").count(), 1);
+        assert_eq!(mime.matches("From: <shop@example.test>").count(), 2);
+        assert_eq!(mime.matches("Content-Type: message/rfc822\r\n").count(), 4);
+        // One level's boundary opens a part for the body and one for each
+        // message, and closes once.
+        for (depth, messages, parts) in [(0, 1, 3), (1, 2, 2)] {
+            let boundary = format!("\r\n--=_ecm_mixed_{depth}\r\n");
+            assert_eq!(mime.matches(&boundary).count(), messages * parts);
+            let end = format!("\r\n--=_ecm_mixed_{depth}--\r\n");
+            assert_eq!(mime.matches(&end).count(), messages);
+        }
+        assert!(
+            mime.contains("Subject: Demande\r\nFrom: me@example.test\r\nMIME-Version: 1.0\r\n")
+        );
+        assert!(!mime.contains("=_ecm_mixed_2"));
+    }
+
+    #[test]
+    fn quotes_names_with_characters_that_have_a_meaning() {
+        assert_eq!(display_name("Anna"), "Anna");
+        assert_eq!(display_name("a@example.test"), "\"a@example.test\"");
+        assert_eq!(display_name("Doe, John"), "\"Doe, John\"");
+        assert_eq!(display_name("a\u{5c}b"), "\"a\u{5c}\u{5c}b\"");
+        assert_eq!(display_name("Zoé, A"), "=?utf-8?B?Wm/DqSwgQQ==?=");
+    }
+
+    #[test]
+    fn turns_a_message_read_from_bytes_into_content() {
+        let text = |s: &str| Value::Text(s.into());
+        let file = RawAttachment {
+            properties: BTreeMap::from([(PR_ATTACH_FILENAME, text("a.pdf"))]),
+            content: RawContent::File(vec![1, 2]),
+        };
+        let answer = RawAttachment {
+            properties: BTreeMap::new(),
+            content: RawContent::Message(Box::new(RawMessage {
+                properties: BTreeMap::from([(PR_SUBJECT, text("Réponse"))]),
+                ..RawMessage::default()
+            })),
+        };
+        let content = content_of(RawMessage {
+            properties: BTreeMap::from([
+                (PR_SUBJECT, text("\u{1}\u{5}RE: Devis")),
+                (PR_HTML, Value::Binary(b"<p>Oui</p>".to_vec())),
+                (PR_INTERNET_CPID, Value::Integer(1252)),
+                (PR_MESSAGE_FLAGS, Value::Integer(1)),
+            ]),
+            recipients: vec![BTreeMap::from([
+                (PR_RECIPIENT_TYPE, Value::Integer(2)),
+                (PR_DISPLAY_NAME, text("Anna")),
+                (PR_EMAIL_ADDRESS, text("/o=x/cn=anna")),
+                (PR_SMTP_ADDRESS, text("anna@example.test")),
+            ])],
+            attachments: vec![file, answer],
+            unreadable: 1,
+        });
+        assert_eq!(content.subject.as_deref(), Some("RE: Devis"));
+        assert_eq!(content.html.as_deref(), Some(b"<p>Oui</p>".as_slice()));
+        assert_eq!((content.code_page, content.read), (Some(1252), Some(true)));
+        assert_eq!(
+            content.recipients,
+            [Recipient {
+                kind: RecipientKind::Cc,
+                name: Some("Anna".into()),
+                address: Some("anna@example.test".into()),
+            }]
+        );
+        assert_eq!(content.attachments[0].name, "a.pdf");
+        assert_eq!(content.messages[0].subject.as_deref(), Some("Réponse"));
+        assert_eq!(content.skipped_attachments, 1);
     }
 
     #[test]

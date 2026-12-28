@@ -220,6 +220,21 @@ impl<T: Transport> GraphClient<T> {
         Ok(files)
     }
 
+    /// The names of the messages and other items attached to a message, files
+    /// left out. Only reads.
+    pub fn attached_items(&self, message_id: &str) -> Result<Vec<String>> {
+        let path = format!(
+            "/me/messages/{}/attachments?$select=id,name",
+            encode(message_id)
+        );
+        Ok(self
+            .get_all(&path)?
+            .iter()
+            .filter(|a| a["@odata.type"].as_str() == Some("#microsoft.graph.itemAttachment"))
+            .map(|a| a["name"].as_str().unwrap_or_default().to_owned())
+            .collect())
+    }
+
     /// A message's body: its type (`html` or `text`) and its content.
     pub fn body(&self, message_id: &str) -> Result<(String, String)> {
         let message = self.get(&format!("/me/messages/{}?$select=body", encode(message_id)))?;
@@ -518,6 +533,19 @@ mod tests {
                 .ends_with("/me/mailFolders/F/messages?$top=1000&$select=id")
         );
         assert!(requests[1].1.contains("/me/messages/M2?$select="));
+    }
+
+    #[test]
+    fn names_attached_items_without_the_files() {
+        let fake = FakeTransport::new([(
+            200,
+            r##"{"value":[
+                {"@odata.type":"#microsoft.graph.fileAttachment","id":"A1","name":"v.mp4"},
+                {"@odata.type":"#microsoft.graph.itemAttachment","id":"A2","name":"Devis"}]}"##
+                .into(),
+        )]);
+        let client = GraphClient::new(&fake, "t".into());
+        assert_eq!(client.attached_items("M/1").unwrap(), ["Devis"]);
     }
 
     #[test]
