@@ -108,5 +108,7 @@ resumable. Nothing is ever deleted. Graph → Graph is not planned.
     progress, not started; due and completion dates, a body), all equal to the
     PST; the conversion of the 35 was checked in a dry run.
 [^27]: Rebuilt from the PST with their own body, recipients, files and attached
-    messages, as `message/rfc822` parts of the message. Into Outlook.com they
+    messages, as `message/rfc822` parts of the message. Tested on an Exchange
+    2019 mailbox: 7 sent messages with 15 messages attached, read back with the
+    same names, bodies and files as intact copies of them. Into Outlook.com they
     are left out, and `plan-pst` lists the messages that lose some.
