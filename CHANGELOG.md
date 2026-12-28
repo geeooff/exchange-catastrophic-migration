@@ -42,6 +42,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
   library cannot open them. They are read from the file's bytes, whole (body,
   recipients, files, and messages attached to them in turn), and written as
   `message/rfc822` parts. Into Outlook.com they are still left out, and listed.
+- A message rebuilt from a PST kept its original `Subject` and `From` fields even
+  when they had lost their accents on the way ("r?servation" for "réservation").
+  Where only the accents differ, it gets the PST's own subject and sender name.
 - `check-content` looked at attached files only, so it called a copy that had
   lost an attached message healthy. It compares their number, and lists such
   copies for `plan-pst --damaged`.
