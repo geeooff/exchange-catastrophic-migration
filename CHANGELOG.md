@@ -6,6 +6,16 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-29
+
+PST files as a source for calendar items, contacts and tasks, into an Exchange
+mailbox or Outlook.com, with the exceptions of a series. A real PST's 539
+calendar items and 166 contacts were copied into the test folders of an Exchange
+mailbox and compared with it. Messages rebuilt from a PST now keep the messages
+attached to them, and the accents of their subject. A command clears what the
+trials left in an Outlook.com mailbox. What can be migrated, from which source to
+which target, is in [docs/supported-migrations.md](docs/supported-migrations.md).
+
 ### Added
 
 - Series exceptions: a plan gives each series it creates the exceptions of its
@@ -75,8 +85,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 
 ### Changed
 
-- `windows` 0.101 (from 0.62), for WinHTTP and Credential Manager; every other
-  dependency at its latest compatible release.
+- `windows` 0.101 (from 0.62), for WinHTTP and Credential Manager, and
+  `quick-xml` 0.43 (from 0.42), for EWS answers; every other dependency at its
+  latest compatible release.
 
 ## [0.2.0] - 2026-10-20
 
@@ -226,6 +237,7 @@ senders and mangled dates.
 - `fidelity-test`: re-create a few items in an `ecm-test` folder and compare them
   property by property with their reference.
 
-[Unreleased]: https://github.com/geeooff/exchange-catastrophic-migration/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/geeooff/exchange-catastrophic-migration/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/geeooff/exchange-catastrophic-migration/releases/tag/v0.3.0
 [0.2.0]: https://github.com/geeooff/exchange-catastrophic-migration/releases/tag/v0.2.0
 [0.1.0]: https://github.com/geeooff/exchange-catastrophic-migration/releases/tag/v0.1.0
