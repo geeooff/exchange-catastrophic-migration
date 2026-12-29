@@ -27,14 +27,14 @@ to what can be migrated. Milestones: [plan.md](plan.md#7-milestones).
 | Contacts | ✅ `ecm plan-pim --pst`[^24] | ✅ `ecm plan-graph-pim --pst`[^23] | ✅ `ecm plan-pim` | ✗ | ⏳ M7 | ✅ `ecm plan-graph-pim` |
 | Contact photos | ✅ `ecm plan-pim --pst` | ✅ `ecm plan-graph-pim --pst`[^20] | ✅ `ecm plan-contact-photos` | ✗ | ⏳ M7 | ✅ `ecm plan-graph-pim`[^20] |
 | Tasks | ✅ `ecm plan-pim --pst`[^25] | ✅ `ecm plan-graph-pim --pst`[^26] | ✅ `ecm plan-pim`[^12] | ✗ | ⏳ M7 | 🟡 `ecm plan-graph-pim`[^21] |
-| Sticky notes | ✅ `ecm plan-notes` | ⏳ M9b[^13] | ✗[^13] | ✗ | ⏳ M7 | ⏳ M9b[^13] |
+| Sticky notes | ✅ `ecm plan-notes` | ✗[^13] | ✗[^13] | ✗ | ⏳ M7 | ✗[^13] |
 | Inbox rules | ✗[^14] | ✗[^14] | 🟡 `ecm plan-rules`[^15] | ✗ | ⏳ M7 | 🟡 `ecm plan-graph-pim`[^22] |
 | Categories | ✗ | ✗ | ✗ | ✗ | ⏳ M7 | ✅ `ecm plan-graph-pim` |
-| Contact groups | ✗ | ✗ | ✗ | ✗ | ⏳ M7 | ⏳ M9b[^16] |
+| Contact groups | ✗ | ✗[^16] | ✗[^16] | ✗ | ⏳ M7 | ✗[^16] |
 | Safe and blocked senders | ✗[^17] | ✗[^17] | ✗[^17] | ✗[^17] | ✗[^17] | ✗[^17] |
 
 Plans run with `ecm apply` (EWS) or `ecm apply-graph` (Graph), journaled and
-resumable. Nothing is ever deleted. Graph → Graph is not planned.
+resumable. No plan deletes anything for good. Graph → Graph is not planned.
 
 ## Checks
 
@@ -62,11 +62,11 @@ resumable. Nothing is ever deleted. Graph → Graph is not planned.
 [^11]: Not copied: series exceptions, attendees of received invitations, secondary
     calendars.
 [^12]: Microsoft To Do lists into Exchange tasks.
-[^13]: Graph has no API for sticky notes; M9b tries a message of class
-    `IPM.StickyNote`.
+[^13]: No Graph API is known to read or create sticky notes. Copy their text by
+    hand, or keep them in the PST.
 [^14]: Kept by the server, not in a PST.
 [^15]: Client-only rules come without conditions or actions: recreate them by hand.
-[^16]: If Graph allows it: no API known.
+[^16]: No Graph API is known to create a contact group of an Outlook.com mailbox.
 [^17]: Neither EWS nor Graph exposes them: set them in the web client.
 [^18]: Calendar, contacts and photos, tasks, inbox rules and categories: plans
     `ecm plan-graph-pim`, trial `ecm fidelity-graph-pim`.

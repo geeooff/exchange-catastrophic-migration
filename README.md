@@ -49,8 +49,10 @@ journals each step and resumes where it stopped.
      `ecm check-graph-pim`.
    - `ecm plan-park`: move the reviewed `ecm-unmatched` folder into quarantine.
    - `ecm plan-discard [--run <name>]`: once you are sure, move quarantine run folders
-     into Deleted Items, which you empty yourself. `ecm` never deletes anything.
-     With `--test`: the `ecm-test` folders the trials wrote into.
+     into Deleted Items, which you empty yourself: no plan deletes anything for good.
+     With `--test`: the `ecm-test` folders the trials wrote into. Only
+     `ecm clear-graph-test` deletes, and only what the trials created in an
+     Outlook.com mailbox.
 4. **Apply**: `ecm apply --plan <file> [--dry-run] [--limit N]`.
 5. **Verify**: `ecm verify` inventories the target again and checks every source
    message has a healthy copy in its folder. `ecm check-content` compares each copy
@@ -111,7 +113,7 @@ it against its `.sha256`, and unzip `ecm.exe` anywhere. To build it yourself:
 - Sources are opened read-only. A PST is opened with a read-only file handle and its
   checksum is verified before and after a run.
 - Nothing changes on the target without an explicit plan file you have reviewed.
-- Items are never deleted: they are moved to a quarantine folder, which leaves only
+- Plans never delete items: they move them to a quarantine folder, which leaves only
   into Deleted Items, for you to empty when you are sure.
 - A full backup of the target can be taken before any change.
 
