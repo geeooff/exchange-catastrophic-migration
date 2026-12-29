@@ -88,9 +88,12 @@ const PHONES: [(&str, u16); 19] = [
 /// country, tagged (`None` for the business address, which is named).
 const HOME_ADDRESS: [u16; 5] = [0x3A5D, 0x3A59, 0x3A5C, 0x3A5B, 0x3A5A];
 const OTHER_ADDRESS: [u16; 5] = [0x3A63, 0x3A5F, 0x3A62, 0x3A61, 0x3A60];
-/// The business address: `PidLidWorkAddress*`, else `PR_BUSINESS_ADDRESS_*`.
+/// The business address: `PidLidWorkAddress*` only. `PR_BUSINESS_ADDRESS_*`
+/// (`PR_STREET_ADDRESS`…, 0x3A26 to 0x3A2A) hold a copy of the mailing address,
+/// which `PidLidPostalAddressId` says is the home, work or other one, and the
+/// copy can be out of date: Outlook, Exchange and Graph do not show it as an
+/// address of its own.
 const WORK_ADDRESS: [u32; 5] = [0x8045, 0x8046, 0x8047, 0x8048, 0x8049];
-const BUSINESS_ADDRESS: [u16; 5] = [0x3A29, 0x3A27, 0x3A28, 0x3A2A, 0x3A26];
 const ADDRESS_PARTS: [&str; 5] = ["Street", "City", "State", "PostalCode", "CountryOrRegion"];
 
 const WEEK: [&str; 7] = [
@@ -712,10 +715,7 @@ pub fn contact(item: &Item) -> Element {
         ("Home", HOME_ADDRESS.map(|id| props.text(id))),
         (
             "Business",
-            std::array::from_fn(|i| {
-                named_text(props, PSETID_ADDRESS, WORK_ADDRESS[i])
-                    .or_else(|| props.text(BUSINESS_ADDRESS[i]))
-            }),
+            WORK_ADDRESS.map(|id| named_text(props, PSETID_ADDRESS, id)),
         ),
         ("Other", OTHER_ADDRESS.map(|id| props.text(id))),
     ] {
@@ -1421,10 +1421,13 @@ mod tests {
                     (0x3A11, Value::Text("Example".into())),
                     (0x3A1C, Value::Text("+33 6 00 00 00 00 ".into())),
                     (0x3A24, Value::Text("+33 1 00 00 00 01".into())),
-                    (0x3A26, Value::Text("France".into())),
                     (0x3A59, Value::Text("Paris".into())),
                 ],
                 vec![
+                    (
+                        Name::Number(PSETID_ADDRESS, 0x8049),
+                        Value::Text("France".into()),
+                    ),
                     (
                         Name::Number(PSETID_ADDRESS, 0x8005),
                         Value::Text("Example, Ann".into()),
@@ -1463,5 +1466,29 @@ mod tests {
         let props = ews_contact_properties(&element, Some(&photo_bytes));
         assert_eq!(props["display_name"], "Ann Example");
         assert!(props.contains_key("photo"));
+    }
+
+    #[test]
+    fn the_mailing_address_is_not_a_business_address() {
+        // The mailing address is the home one, with an old street.
+        let item = Item {
+            properties: properties(
+                vec![
+                    (0x001A, Value::Text("IPM.Contact".into())),
+                    (0x3001, Value::Text("Ann Example".into())),
+                    (0x3A26, Value::Text("France".into())),
+                    (0x3A27, Value::Text("Paris".into())),
+                    (0x3A29, Value::Text("1 old street".into())),
+                    (0x3A59, Value::Text("Paris".into())),
+                    (0x3A5D, Value::Text("2 new street".into())),
+                ],
+                vec![(Name::Number(PSETID_ADDRESS, 0x8022), Value::Integer(1))],
+            ),
+            ..Item::default()
+        };
+        let (json, _) = graph_contact(&contact(&item));
+        assert_eq!(json["homeAddress"]["street"], "2 new street");
+        assert!(json["businessAddress"]["street"].is_null());
+        assert!(json["businessAddress"]["city"].is_null());
     }
 }

@@ -45,6 +45,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 - A message rebuilt from a PST kept its original `Subject` and `From` fields even
   when they had lost their accents on the way ("r?servation" for "réservation").
   Where only the accents differ, it gets the PST's own subject and sender name.
+- A contact read from a PST got its mailing address as its business address when
+  it had no other business one. A PST keeps there a copy of the home, business
+  or other address, sometimes an old one: only the contact's own business
+  address is read now.
 - `check-content` looked at attached files only, so it called a copy that had
   lost an attached message healthy. It compares their number, and lists such
   copies for `plan-pst --damaged`.
