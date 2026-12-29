@@ -109,7 +109,7 @@ Where to look first:
 
 ## Gotchas
 
-- `quick-xml` 0.42: text comes from `xml10_content()`, and entities arrive as
+- `quick-xml` (0.42, 0.43): text comes from `xml10_content()`, and entities arrive as
   separate `GeneralRef` events.
 - `windows` (0.62 to 0.101): `WINHTTP_AUTH_SCHEME_*` are newtypes: use `.0`.
 - OVH EWS: Exchange 2019 (15.2), NTLM/Negotiate only. Send
