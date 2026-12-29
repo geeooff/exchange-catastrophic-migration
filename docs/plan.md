@@ -206,8 +206,8 @@ property.
 | M7c ✅ | Calendar, contacts and photos, tasks, notes, inbox rules (`plan-pim`, `plan-contact-photos`, `plan-notes`, `plan-rules`) | Each type is copied without duplicates and checked on the target |
 | M8 ✅ | Release 0.1 | Documentation, binaries for Windows x64 |
 | M9 ✅ | Microsoft Graph as a target for messages (Outlook.com): `fidelity-graph`, `check-content --outlook-com`, `plan-pst --outlook-com` and `apply-graph` | A real Outlook.com mailbox repaired from a PST, checked with `check-content` |
-| M9b | Microsoft Graph as a target for every other item type: calendar, contacts and photos, To Do tasks, inbox rules, categories, notes. Source: an Exchange mailbox read over EWS (the part of M7 these types need). See [Graph as a target](#graph-as-a-target-for-every-item-type) | Each type, copied into test containers of a real Outlook.com mailbox, matches its source on every compared property; what Graph cannot do is documented |
-| M10 | PST as a source for calendar items (recurrences and their exceptions, [MS-OXOCAL]), contacts and their photos, and tasks. See [PST as a source](#pst-as-a-source-for-calendar-items-contacts-and-tasks) | Each type, copied from a PST to EWS and to Graph, matches the PST on every compared property |
+| M9b ✅ | Microsoft Graph as a target for every other item type it can create: calendar, contacts and photos, To Do tasks, inbox rules, categories. Source: an Exchange mailbox read over EWS (the part of M7 these types need). See [Graph as a target](#graph-as-a-target-for-every-item-type) | Each type, copied into test containers of a real Outlook.com mailbox, matches its source on every compared property; what Graph cannot do is documented |
+| M10 ✅ | PST as a source for calendar items (recurrences and their exceptions, [MS-OXOCAL]), contacts and their photos, and tasks. See [PST as a source](#pst-as-a-source-for-calendar-items-contacts-and-tasks) | Each type, copied from a PST to EWS and to Graph, matches the PST on every compared property |
 
 ### Graph as a target for every item type
 
@@ -239,11 +239,11 @@ Milestone M9b, after messages (M9). Same method: a fidelity test first, then pla
      included). Phone numbers Graph has no field for (fax, pager…) are listed;
    - inbox rules: conditions, actions, folders found by path in the target;
    - categories: name and color (Outlook's index *n* is Graph's `preset`*n*);
-   - To Do tasks and notes: the source had none; still to test;
-   - notes (`IPM.StickyNote`): no known Graph API; try a message of that class in
-     the Notes folder, else document the limit;
+   - To Do tasks: the source had none; tried later from a PST;
+   - notes (`IPM.StickyNote`): no known Graph API, so they are not copied. A
+     message of that class in the Notes folder was not tried;
    - contact groups (distribution lists) and safe and blocked senders: no Graph API
-     known, to document as limits (the latter stay a setting the user makes).
+     known, documented as limits (the latter stay a setting the user makes).
 5. **Plans and `apply-graph`** for each type, journaled and resumable, and a check
    comparing each type between the target (Graph) and the source (EWS):
    `ecm plan-graph-pim [--test]`, `ecm apply-graph`, `ecm check-graph-pim`. Source
@@ -259,8 +259,7 @@ Milestone M9b, after messages (M9). Same method: a fidelity test first, then pla
      plan's journal (`--plan`), and deleting the test folder does not remove them;
    - Graph keeps an all-day event as days, in UTC: such events compare by day.
 
-   Left for M9b: notes (the test source had none); tasks were tried from a
-   PST, which takes the same conversion. Series
+   Tasks were tried from a PST, which takes the same conversion. Series
    exceptions: see [PST as a source](#pst-as-a-source-for-calendar-items-contacts-and-tasks),
    point 7.
 

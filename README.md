@@ -8,12 +8,12 @@ web client cannot see, duplicates everywhere. This tool compares the mailbox wit
 trusted source, tells you exactly what is wrong, and repairs it without touching what
 arrived after the migration.
 
-> **Status: 0.2, used on real mailboxes.** It repaired an Exchange mailbox of
+> **Status: 0.3, used on real mailboxes.** It repaired an Exchange mailbox of
 > about 21,000 messages that a migration had copied four times, with emptied bodies,
 > corrupted attachments, lost senders and mangled dates, then checked every copy
 > against two PSTs. Through Microsoft Graph, it repaired an Outlook.com mailbox's
 > messages and copied calendar items, contacts, tasks, rules and categories into
-> it; sticky notes are still to validate there. See [docs/plan.md](docs/plan.md).
+> it, from an Exchange mailbox or a PST. See [docs/plan.md](docs/plan.md).
 > What can be migrated, from which source to which target:
 > [docs/supported-migrations.md](docs/supported-migrations.md).
 
@@ -49,8 +49,10 @@ journals each step and resumes where it stopped.
      `ecm check-graph-pim`.
    - `ecm plan-park`: move the reviewed `ecm-unmatched` folder into quarantine.
    - `ecm plan-discard [--run <name>]`: once you are sure, move quarantine run folders
-     into Deleted Items, which you empty yourself. `ecm` never deletes anything.
-     With `--test`: the `ecm-test` folders the trials wrote into.
+     into Deleted Items, which you empty yourself: no plan deletes anything for good.
+     With `--test`: the `ecm-test` folders the trials wrote into. Only
+     `ecm clear-graph-test` deletes, and only what the trials created in an
+     Outlook.com mailbox.
 4. **Apply**: `ecm apply --plan <file> [--dry-run] [--limit N]`.
 5. **Verify**: `ecm verify` inventories the target again and checks every source
    message has a healthy copy in its folder. `ecm check-content` compares each copy
@@ -111,7 +113,7 @@ it against its `.sha256`, and unzip `ecm.exe` anywhere. To build it yourself:
 - Sources are opened read-only. A PST is opened with a read-only file handle and its
   checksum is verified before and after a run.
 - Nothing changes on the target without an explicit plan file you have reviewed.
-- Items are never deleted: they are moved to a quarantine folder, which leaves only
+- Plans never delete items: they move them to a quarantine folder, which leaves only
   into Deleted Items, for you to empty when you are sure.
 - A full backup of the target can be taken before any change.
 
