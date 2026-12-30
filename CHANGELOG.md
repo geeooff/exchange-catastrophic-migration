@@ -6,6 +6,13 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 
 ## [Unreleased]
 
+### Fixed
+
+- `clear-graph-test`: when Outlook.com refuses to delete the emptied `ecm-test`
+  contact folder (`ErrorCannotDeleteObject`), the folder is read again and, if it
+  holds nothing, deleted for good. It was left for you to delete by hand, which
+  not every client offers.
+
 ## [0.3.0] - 2026-12-29
 
 PST files as a source for calendar items, contacts and tasks, into an Exchange

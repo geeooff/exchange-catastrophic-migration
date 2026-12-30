@@ -1,6 +1,7 @@
 //! Every change this crate makes to a mailbox: folders, messages, their files,
 //! moves; calendars, events, contact folders, contacts and their photos, To Do
-//! lists and tasks, inbox rules, categories. Nothing is ever deleted.
+//! lists and tasks, inbox rules, categories. Deletions are only for what a
+//! trial or a plan created.
 
 use base64::Engine as _;
 use serde_json::{Value, json};
@@ -327,12 +328,50 @@ impl<T: Transport> GraphClient<T> {
         }
     }
 
-    /// Deletes a resource by its path (`/me/calendars/{id}`…). A calendar, a
-    /// contact folder, a To Do list, an inbox rule and a category have no
-    /// Deleted Items to go to: only for what the trials created.
+    /// Deletes a resource by its path (`/me/calendars/{id}`…). Graph has no
+    /// request that moves a calendar, a contact folder, a To Do list, an inbox
+    /// rule or a category to Deleted Items: only for what the trials created.
     pub fn delete_resource(&self, path: &str) -> Result<()> {
         self.request("DELETE", path, "application/json", None, &[], None)
             .map(|_| ())
+    }
+
+    /// Deletes a contact folder whose contacts are gone. Outlook.com can refuse
+    /// an empty one (`ErrorCannotDeleteObject`) and still take its permanent
+    /// deletion, which would also take what the folder holds: that is asked for
+    /// only on this refusal, and once the folder reads as empty. Only for what
+    /// the trials created.
+    pub fn delete_empty_contact_folder(&self, folder_id: &str) -> Result<()> {
+        let path = format!("/me/contactFolders/{}", encode(folder_id));
+        let refusal = match self.delete_resource(&path) {
+            Err(Error::Graph {
+                status,
+                code,
+                message,
+            }) if code == "ErrorCannotDeleteObject" => Error::Graph {
+                status,
+                code,
+                message,
+            },
+            other => return other,
+        };
+        for held in ["contacts", "childFolders"] {
+            let page = self.get(&format!("{path}/{held}?$select=id&$top=1"))?;
+            match page["value"].as_array() {
+                Some(items) if items.is_empty() => {}
+                Some(_) => return Err(refusal),
+                None => return Err(Error::MalformedResponse("collection without value".into())),
+            }
+        }
+        self.request(
+            "POST",
+            &format!("{path}/permanentDelete"),
+            "application/json",
+            None,
+            &[],
+            None,
+        )
+        .map(|_| ())
     }
 
     /// Renames a mail folder.
@@ -639,6 +678,78 @@ mod tests {
         assert_eq!(requests[1].0, "POST");
         assert!(requests[1].1.ends_with("/me/mailFolders/F1/move"));
         assert_eq!(requests[1].2, r#"{"destinationId":"deleteditems"}"#);
+    }
+
+    #[test]
+    fn deletes_for_good_only_a_contact_folder_refused_and_empty() {
+        let refused = || {
+            (
+                403,
+                r#"{"error":{"code":"ErrorCannotDeleteObject","message":"Object cannot be deleted."}}"#.to_owned(),
+            )
+        };
+        let empty = || (200, r#"{"value":[]}"#.to_owned());
+        let holds = || (200, r#"{"value":[{"id":"X"}]}"#.to_owned());
+        let gone = || (204, String::new());
+        // What Outlook.com answers, whether the folder ends up deleted, and the
+        // requests sent.
+        let cases = [
+            (vec![gone()], true, vec!["DELETE F%3D"]),
+            (
+                vec![refused(), empty(), empty(), gone()],
+                true,
+                vec![
+                    "DELETE F%3D",
+                    "GET F%3D/contacts?$select=id&$top=1",
+                    "GET F%3D/childFolders?$select=id&$top=1",
+                    "POST F%3D/permanentDelete",
+                ],
+            ),
+            (
+                vec![refused(), holds()],
+                false,
+                vec!["DELETE F%3D", "GET F%3D/contacts?$select=id&$top=1"],
+            ),
+            (
+                vec![refused(), empty(), holds()],
+                false,
+                vec![
+                    "DELETE F%3D",
+                    "GET F%3D/contacts?$select=id&$top=1",
+                    "GET F%3D/childFolders?$select=id&$top=1",
+                ],
+            ),
+            // An answer that does not say what the folder holds.
+            (
+                vec![refused(), (200, "{}".to_owned())],
+                false,
+                vec!["DELETE F%3D", "GET F%3D/contacts?$select=id&$top=1"],
+            ),
+            // Another refusal.
+            (
+                vec![(
+                    403,
+                    r#"{"error":{"code":"ErrorAccessDenied","message":"No."}}"#.to_owned(),
+                )],
+                false,
+                vec!["DELETE F%3D"],
+            ),
+        ];
+        for (answers, deleted, expected) in cases {
+            let fake = FakeTransport::new(answers);
+            let client = GraphClient::new(&fake, "t".into());
+            assert_eq!(client.delete_empty_contact_folder("F=").is_ok(), deleted);
+            let requests = fake.requests.borrow();
+            let sent: Vec<String> = requests
+                .iter()
+                .map(|(method, url, body, _)| {
+                    assert_eq!(body, "");
+                    let (_, path) = url.split_once("/me/contactFolders/").unwrap();
+                    format!("{method} {path}")
+                })
+                .collect();
+            assert_eq!(sent, expected);
+        }
     }
 
     #[test]

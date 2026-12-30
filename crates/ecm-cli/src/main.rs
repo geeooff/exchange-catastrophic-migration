@@ -500,8 +500,10 @@ enum Command {
     /// Delete what the trials created in an Outlook.com mailbox: the `ecm-test`
     /// calendar, contact folder and To Do list with what they hold, and the
     /// disabled inbox rules and the categories named `ecm-test …`. The
-    /// `ecm-test` mail folder goes to Deleted Items. Nothing of another name
-    /// is touched. Run it with `--dry-run` first.
+    /// `ecm-test` mail folder goes to Deleted Items. The contact folder is
+    /// emptied first; when Outlook.com refuses to delete it empty, it is deleted
+    /// for good. Nothing of another name is touched. Run it with `--dry-run`
+    /// first.
     ClearGraphTest {
         /// Client id of the Microsoft Graph app registration.
         #[arg(long, value_name = "ID")]

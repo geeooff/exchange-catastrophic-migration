@@ -386,9 +386,9 @@ they are. Same method: a fidelity test first, then plans, then a check.
 8. **Clearing the trials**: `ecm plan-discard --test` plans the move of every
    `ecm-test` folder into Deleted Items, which the user empties. Deleted Items
    takes one folder of a name: each is first named after its parent
-   (`ecm-test (Contacts)`). In Outlook.com, a calendar, a contact folder, a To
-   Do list, a rule and a category have no Deleted Items to go to:
-   `ecm clear-graph-test` lists (`--dry-run`), then deletes, the `ecm-test`
+   (`ecm-test (Contacts)`). In Outlook.com, Graph has no request that moves a
+   calendar, a contact folder, a To Do list, a rule or a category to Deleted
+   Items: `ecm clear-graph-test` lists (`--dry-run`), then deletes, the `ecm-test`
    calendar, contact folder and To Do list, the disabled rules and the
    categories named `ecm-test …`, and the contacts a plan created in the test
    folder that Outlook.com moved out of it (found by the ids in the plan's
@@ -398,9 +398,13 @@ they are. Same method: a fidelity test first, then plans, then a check.
    folder went; the mailbox's own 167 contacts, compared with a PST export
    afterwards, were all there. What it showed:
    - a contact folder is refused while it holds contacts
-     (`ErrorCannotDeleteObject`), and this one was still refused once empty:
-     its contacts are deleted one by one, and the user deletes the empty
-     folder;
+     (`ErrorCannotDeleteObject`), and this one was still refused once empty.
+     `POST /me/contactFolders/{id}/permanentDelete` then deleted it: the
+     command sends it on that refusal only, once the folder reads as empty.
+     The request was tried on the real folder with a separate tool; the
+     command itself has only run it against canned answers. The likely cause,
+     not proven, is a name already taken in Deleted Items, where Graph's
+     `beta` lists contact folders that `v1.0` leaves out;
    - a deleted contact keeps its id in Deleted Items, where a second `DELETE`
      removes it for good: a contact whose parent is Deleted Items is left
      alone. The first version took such contacts for ones moved out of the
