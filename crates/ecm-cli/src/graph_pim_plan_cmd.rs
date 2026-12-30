@@ -1156,18 +1156,22 @@ mod online {
                 println!("  {what}");
                 continue;
             }
-            let emptied = if path.starts_with("/me/contactFolders/") {
-                folder_contacts
-                    .iter()
-                    .try_for_each(|contact| graph.delete_resource(contact))
-            } else {
-                Ok(())
+            let contact_folder = folder
+                .as_deref()
+                .filter(|_| path.starts_with("/me/contactFolders/"));
+            let mut was_emptied = false;
+            let deleted = match contact_folder {
+                Some(id) => {
+                    let emptied = folder_contacts
+                        .iter()
+                        .try_for_each(|contact| graph.delete_resource(contact));
+                    was_emptied = emptied.is_ok();
+                    emptied.and_then(|()| graph.delete_empty_contact_folder(id))
+                }
+                None => graph.delete_resource(path),
             };
-            let was_emptied = emptied.is_ok() && path.starts_with("/me/contactFolders/");
-            match emptied.and_then(|()| graph.delete_resource(path)) {
+            match deleted {
                 Ok(()) => println!("  deleted: {what}"),
-                // Outlook.com can refuse to delete a contact folder, even
-                // empty.
                 Err(e) if was_emptied => {
                     failed += 1;
                     println!(

@@ -150,7 +150,9 @@ Where to look first:
 - Graph `DELETE` of a contact moves it to Deleted Items, where its id stays
   valid: a second `DELETE` removes it for good, so check `parentFolderId`
   first. Outlook.com refuses to delete a contact folder that holds contacts
-  (`ErrorCannotDeleteObject`), and can refuse it empty too.
+  (`ErrorCannotDeleteObject`), and can refuse it empty too: `POST
+  …/permanentDelete` works then, but would take what the folder holds, so read
+  that it is empty first.
 - EWS `CreateItem` for a completed task: write `CompleteDate` and no `Status`.
   Exchange applies the elements in order, and `Status` `Completed` after the date
   sets it to the current day.
